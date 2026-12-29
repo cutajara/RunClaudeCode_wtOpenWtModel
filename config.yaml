@@ -1,0 +1,10 @@
+model_list:
+  - model_name: amazon-ergo
+    litellm_params:
+      model: bedrock/global.amazon.ergo-1.0
+      api_key: os.environ/AWS_BEARER_TOKEN_BEDROCK
+      aws_region_name: ap-southeast-2
+      max_tokens: 8192
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

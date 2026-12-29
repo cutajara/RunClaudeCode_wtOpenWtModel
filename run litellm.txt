@@ -1,0 +1,93 @@
+# Run Claude Code with open-weight models in Amazon Bedrock via a LiteLLM proxy
+#
+#   Claude Code --(master key)--> LiteLLM proxy (localhost:4000) --(bearer token)--> Bedrock
+#
+# Two DIFFERENT credentials are involved:
+#   1. AWS_BEARER_TOKEN_BEDROCK : LiteLLM -> Bedrock (Bedrock API key, region-specific)
+#   2. LITELLM_MASTER_KEY       : Claude Code -> LiteLLM (generated in step 1)
+# Claude Code never sees the Bedrock token.
+
+######################################################
+# 0. One-time setup
+######################################################
+
+# Set the Bedrock API key (bearer token) as a user environment variable via the
+# Windows "Environment variables" UI. Note the region it was created in -
+# it must match aws_region_name in config.yaml (ap-southeast-2).
+# UI changes only affect NEW terminals. For the current session only:
+$env:AWS_BEARER_TOKEN_BEDROCK = "paste-your-bedrock-api-key-here"
+
+# Install the LiteLLM proxy (quotes keep PowerShell from eating the brackets)
+uv tool install "litellm[proxy]"
+
+######################################################
+# 1. Start LiteLLM (run from this folder so config.yaml is found)
+######################################################
+
+# Generate the master key. It only exists in THIS shell - the Claude Code
+# terminal is a separate shell, so you'll copy/paste it in step 3.
+$env:LITELLM_MASTER_KEY = "sk-" + [guid]::NewGuid().ToString("N")
+
+# Print it so you can copy it
+echo $env:LITELLM_MASTER_KEY
+
+# Start the proxy. --host 127.0.0.1 keeps it (and your Bedrock access) off the LAN.
+# (~ expands to your home folder; %USERNAME% does NOT work in PowerShell)
+~\.local\bin\litellm.exe --config config.yaml --port 4000 --host 127.0.0.1
+
+######################################################
+# 2. Smoke test (in a second terminal)
+######################################################
+
+curl.exe http://localhost:4000/v1/models -H "Authorization: Bearer sk-paste-your-generated-key-here"
+
+# If this fails, debug LiteLLM alone (add --detailed_debug) before involving Claude Code.
+
+######################################################
+# 3. Run Claude Code (in a third terminal)
+######################################################
+
+# Make sure Claude Code does not use its native Bedrock integration.
+# This only clears the current session - if it keeps coming back in new
+# terminals, see the persistent cleanup note below.
+Remove-Item Env:CLAUDE_CODE_USE_BEDROCK -ErrorAction SilentlyContinue
+
+# Point Claude Code at the LiteLLM proxy.
+# ANTHROPIC_AUTH_TOKEN must be the LiteLLM master key, NOT the Bedrock token.
+# Do not append /v1 to the base URL - Claude Code adds the path itself.
+$env:ANTHROPIC_BASE_URL = "http://localhost:4000"
+$env:ANTHROPIC_AUTH_TOKEN = "sk-paste-your-generated-key-here"
+$env:ANTHROPIC_MODEL = "amazon-ergo"
+$env:ANTHROPIC_DEFAULT_HAIKU_MODEL = "amazon-ergo"
+# Optional: route /model sonnet and /model opus to the same model
+# $env:ANTHROPIC_DEFAULT_SONNET_MODEL = "amazon-ergo"
+# $env:ANTHROPIC_DEFAULT_OPUS_MODEL = "amazon-ergo"
+
+claude
+
+# No interactive "login with bearer token" step is needed - ANTHROPIC_AUTH_TOKEN
+# handles auth. If Claude Code still shows your claude.ai/Console subscription,
+# it is using a stored OAuth login instead of the gateway token:
+#   1. run /logout
+#   2. approve use of the gateway token when prompted
+#   3. verify with /status
+
+######################################################
+# Persistent CLAUDE_CODE_USE_BEDROCK cleanup
+######################################################
+
+# If CLAUDE_CODE_USE_BEDROCK keeps coming back in new terminals, remove it from
+# wherever it was persisted, then open a fresh terminal:
+#   - the "env" section of ~\.claude\settings.json
+#     (or this project's .claude\settings*.json)
+#   - user environment variables, if you used setx:
+#       [Environment]::SetEnvironmentVariable('CLAUDE_CODE_USE_BEDROCK', $null, 'User')
+
+######################################################
+# Gotchas
+######################################################
+
+# - The env vars are per-terminal: generate the master key in the LiteLLM shell,
+#   paste it into the Claude Code shell.
+# - Claude Code is tuned for Claude; open-weight models may be less reliable at
+#   tool use. If output gets truncated, raise max_tokens in config.yaml.
